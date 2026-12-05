@@ -128,7 +128,7 @@ function finishRound() {
   const m=meta(), ids=activeIds();
   liquidate(ids,"Round "+m.round_no+" forced liquidation");
   const ranked:any[] = ids.map(id=>db.prepare("SELECT bot_id,pnl,equity,exposure FROM bot_state WHERE bot_id=?").get(id))
-    .sort((a,b)=>b.pnl-a.pnl || b.equity-a.equity || a.bot_id-b.bot_id);
+    .sort((a:any,b:any)=>b.pnl-a.pnl || b.equity-a.equity || a.bot_id-b.bot_id);
   const insert=db.prepare("INSERT OR REPLACE INTO round_results(round_no,bot_id,opponent_id,pnl,outcome,rank) VALUES(?,?,?,?,?,?)");
   let survivors:number[]=[];
   if (m.round_no===0) {
