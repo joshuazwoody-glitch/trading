@@ -24,8 +24,8 @@ Open http://localhost:3000.
 
 ## Known limitations — not production complete
 - Binance 24h ticker data is not a genuine 5m/60m candle feed. Current strategy filters use daily-return/range/trade-count proxies.
-- The AI-labelled captains currently run the deterministic fallback engine; LLM decision integration is not wired yet.
-- Exact 60-minute round clock, forced liquidation, anti-timidity forfeits, seeding/bracket progression, matchup scoring, and durable round history are not implemented yet.
-- The speed selector is a UI control only at this milestone; simulation time acceleration is not implemented.
+- The 10 AI Captains can use one optional Gemini API request per market poll. Without a key, they use the deterministic fallback engine.
+- The 60-minute simulated clock, 1x/5x/10x accelerated round clock, forced liquidation, and $1,000 dollar-minute exposure forfeiture checks are implemented. The 100-to-64 seeding qualification and single-elimination bracket progression/matchup scoring are still outstanding.
+- Acceleration changes simulated round time and exposure accumulation; public market polling remains on its 20-second real-time cadence.
 - Free public APIs can rate-limit or change. A guaranteed always-on free feed cannot be promised.
 - This is a software simulation, not evidence that any strategy is profitable.
