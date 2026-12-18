@@ -111,6 +111,7 @@ export async function POST(request: Request) {
       const train = runHistoricalBacktest(candles, strategy, { ...config, startIndex: warmup, endIndex: trainEnd });
       const validation = runHistoricalBacktest(candles, strategy, { ...config, startIndex: trainEnd + 1, endIndex: validationEnd });
       const test = runHistoricalBacktest(candles, strategy, { ...config, startIndex: testStart, endIndex: candles.length - 1 });
+      const full = runHistoricalBacktest(candles, strategy, { ...config, startIndex: warmup, endIndex: candles.length - 1 });
       return {
         id: strategy.id,
         name: strategy.name,
@@ -118,6 +119,18 @@ export async function POST(request: Request) {
         params: { fast: strategy.fast, slow: strategy.slow, threshold: strategy.threshold, stopPct: strategy.stopPct, targetPct: strategy.targetPct, maxBars: strategy.maxBars },
         train: { returnPct: train.totalReturnPct, drawdownPct: train.maxDrawdownPct, trades: train.tradeCount, winRatePct: train.winRatePct },
         validation: { returnPct: validation.totalReturnPct, drawdownPct: validation.maxDrawdownPct, trades: validation.tradeCount, winRatePct: validation.winRatePct },
+        full: {
+          returnPct: full.totalReturnPct,
+          drawdownPct: full.maxDrawdownPct,
+          winRatePct: full.winRatePct,
+          trades: full.tradeCount,
+          tradesPerDay: full.tradesPerDay,
+          onePctNetTrades: full.targetOnePctTrades,
+          onePctDays: full.targetOnePctDays,
+          profitableDaysPct: full.profitableDaysPct,
+          averageTradePct: full.averageTradePct,
+          feesPaid: full.feesPaid,
+        },
         test: {
           returnPct: test.totalReturnPct,
           drawdownPct: test.maxDrawdownPct,
@@ -143,6 +156,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       symbol, interval, daysRequested: days,
+      actualDays: (candles[candles.length - 1].time - candles[0].time) / 86400,
       candles: candles.length,
       from: new Date(candles[0].time * 1000).toISOString(),
       to: new Date(candles[candles.length - 1].time * 1000).toISOString(),
