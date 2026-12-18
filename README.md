@@ -32,7 +32,7 @@ Open http://localhost:3000.
 
 ## Historical strategy research lab
 
-Open `/backtest` from the dashboard to compare 250 parameterized rule-based strategies across 25 signal families using public historical spot candles. The lab supports XRPUSDT, BTCUSDT, ETHUSDT and SOLUSDT at 5m, 15m and 1h intervals, with 90-, 180- or 365-day history windows. It also supports 1x, 2x, 3x and 5x isolated-margin paper scenarios, with estimated liquidation and an assumed funding rate.
+Open `/backtest` from the dashboard to compare 250 parameterized rule-based strategies across 25 signal families using Coinbase Exchange public USD spot candles. The lab supports XRP-USD, BTC-USD, ETH-USD, SOL-USD, DOGE-USD, ADA-USD and LINK-USD at 5m, 15m and 1h intervals, with 90-, 180- or 365-day history windows. Coinbase candles are fetched in paginated batches of up to 300, avoiding the Binance HTTP 451 restriction that affects some US connections. It also supports 1x, 2x, 3x and 5x isolated-margin paper scenarios, with estimated liquidation and an assumed funding rate.
 
 The backtest uses chronological train / validation / final holdout windows. The leaderboard is sorted by final holdout net return, while the inspector shows full-window results separately. It includes fees, slippage, funding assumptions, next-candle-open entries, stop/target handling, isolated-margin liquidation approximation, drawdown, win rate, profit factor, trades per day, net 1% trades and days with at least 1% simulated account return. The current tournament is long-only; short strategies are not yet implemented.
 
