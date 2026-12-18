@@ -373,8 +373,8 @@ export function runHistoricalBacktest(
     const c = candles[i];
     const day = Math.floor(c.time / 86400);
     if (day !== lastDay) {
-      daily.set(lastDay, (cash + qty * candles[i - 1].close - dayStartEquity) / Math.max(1e-12, dayStartEquity) * 100);
-      dayStartEquity = cash + qty * c.open;
+      daily.set(lastDay, (cash + qty * candles[i - 1].close - borrowed - (qty > 0 ? qty * entry * fundingRate * Math.max(0, candles[i - 1].time - entryTime) / 28_800 : 0) - dayStartEquity) / Math.max(1e-12, dayStartEquity) * 100);
+      dayStartEquity = cash + qty * c.open - borrowed - (qty > 0 ? qty * entry * fundingRate * Math.max(0, c.time - entryTime) / 28_800 : 0);
       lastDay = day;
     }
 
