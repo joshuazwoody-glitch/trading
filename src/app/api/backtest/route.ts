@@ -89,8 +89,12 @@ export async function POST(request: Request) {
     const slippageInput = Number(body.slippageRate);
     const feeRate = Number.isFinite(feeInput) ? Math.max(0, Math.min(0.01, feeInput)) : 0.001;
     const slippageRate = Number.isFinite(slippageInput) ? Math.max(0, Math.min(0.01, slippageInput)) : 0.0005;
+    const leverageInput = Number(body.leverage);
+    const leverage = Number.isFinite(leverageInput) ? Math.max(1, Math.min(5, leverageInput)) : 1;
+    const fundingInput = Number(body.fundingRate);
+    const fundingRate = Number.isFinite(fundingInput) ? Math.max(0, Math.min(0.005, fundingInput)) : 0.0001;
 
-    if (!["XRPUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT"].includes(symbol)) {
+    if (!["XRPUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT"].includes(symbol)) {
       return NextResponse.json({ error: "Unsupported symbol." }, { status: 400 });
     }
     if (!(interval in INTERVAL_MS)) {
@@ -106,7 +110,7 @@ export async function POST(request: Request) {
       throw new Error("Not enough candles for chronological train, validation, and test windows.");
     }
 
-    const config = { ...DEFAULT_BACKTEST_CONFIG, startingCash, feeRate, slippageRate };
+    const config = { ...DEFAULT_BACKTEST_CONFIG, startingCash, feeRate, slippageRate, leverage, fundingRate };
     const results = generateStrategyCatalog().map(strategy => {
       const train = runHistoricalBacktest(candles, strategy, { ...config, startIndex: warmup, endIndex: trainEnd });
       const validation = runHistoricalBacktest(candles, strategy, { ...config, startIndex: trainEnd + 1, endIndex: validationEnd });
@@ -116,6 +120,9 @@ export async function POST(request: Request) {
         id: strategy.id,
         name: strategy.name,
         family: strategy.family,
+        description: strategy.description ?? "",
+        market: symbol,
+        leverage,
         params: { fast: strategy.fast, slow: strategy.slow, threshold: strategy.threshold, stopPct: strategy.stopPct, targetPct: strategy.targetPct, maxBars: strategy.maxBars },
         train: { returnPct: train.totalReturnPct, drawdownPct: train.maxDrawdownPct, trades: train.tradeCount, winRatePct: train.winRatePct },
         validation: { returnPct: validation.totalReturnPct, drawdownPct: validation.maxDrawdownPct, trades: validation.tradeCount, winRatePct: validation.winRatePct },
@@ -130,6 +137,8 @@ export async function POST(request: Request) {
           profitableDaysPct: full.profitableDaysPct,
           averageTradePct: full.averageTradePct,
           feesPaid: full.feesPaid,
+          fundingPaid: full.fundingPaid,
+          liquidationCount: full.liquidationCount,
         },
         test: {
           returnPct: test.totalReturnPct,
@@ -143,6 +152,8 @@ export async function POST(request: Request) {
           profitableDaysPct: test.profitableDaysPct,
           averageTradePct: test.averageTradePct,
           feesPaid: test.feesPaid,
+          fundingPaid: test.fundingPaid,
+          liquidationCount: test.liquidationCount,
           maxConsecutiveLosses: test.maxConsecutiveLosses,
           exposurePct: test.exposurePct,
         },
@@ -161,7 +172,7 @@ export async function POST(request: Request) {
       from: new Date(candles[0].time * 1000).toISOString(),
       to: new Date(candles[candles.length - 1].time * 1000).toISOString(),
       splits: { train: [warmup, trainEnd], validation: [trainEnd + 1, validationEnd], test: [testStart, candles.length - 1] },
-      assumptions: { startingCash, feeRate, slippageRate, longOnly: true, leverage: 1, fill: "next candle open", intrabarConflict: "stop is assumed first", provider: "Binance public spot klines" },
+      assumptions: { startingCash, feeRate, slippageRate, fundingRate, longOnly: true, leverage, marginModel: "isolated-margin approximation with 0.5% maintenance margin", fill: "next candle open", intrabarConflict: "liquidation then stop then target", provider: "Binance public spot klines" },
       results,
     });
   } catch (error) {
