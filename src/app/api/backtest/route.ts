@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DEFAULT_BACKTEST_CONFIG, generateStrategyCatalog, runHistoricalBacktest, validateHistoricalCandles, type HistoricalCandle } from "@/lib/historicalBacktest";
+import { DEFAULT_BACKTEST_CONFIG, generateSuperStrategyCatalog, runHistoricalBacktest, validateHistoricalCandles, type HistoricalCandle } from "@/lib/historicalBacktest";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 const INTERVAL_SECONDS: Record<string, number> = { "5m": 300, "15m": 900, "1h": 3600 };
@@ -34,7 +34,7 @@ export async function POST(request:Request){ try {
  const candles=await loadCandles(symbol,interval,days); const warmup=Math.max(100,Math.floor(candles.length*.05)); const trainEnd=Math.floor(candles.length*.60)-1; const validationEnd=Math.floor(candles.length*.80)-1; const testStart=validationEnd+1;
  if(trainEnd<=warmup||testStart>=candles.length-10) throw new Error("Not enough candles for chronological train, validation, and test windows.");
  const config={...DEFAULT_BACKTEST_CONFIG,startingCash,feeRate,slippageRate,leverage,fundingRate};
- const results=generateStrategyCatalog().map(strategy=>{
+ const results=generateSuperStrategyCatalog().map(strategy=>{
   const train=runHistoricalBacktest(candles,strategy,{...config,startIndex:warmup,endIndex:trainEnd}); const validation=runHistoricalBacktest(candles,strategy,{...config,startIndex:trainEnd+1,endIndex:validationEnd}); const test=runHistoricalBacktest(candles,strategy,{...config,startIndex:testStart,endIndex:candles.length-1}); const full=runHistoricalBacktest(candles,strategy,{...config,startIndex:1,endIndex:candles.length-1});
   return {id:strategy.id,name:strategy.name,family:strategy.family,description:strategy.description??"",market:symbol,leverage,params:{fast:strategy.fast,slow:strategy.slow,threshold:strategy.threshold,stopPct:strategy.stopPct,targetPct:strategy.targetPct,maxBars:strategy.maxBars},
    train:{returnPct:train.totalReturnPct,drawdownPct:train.maxDrawdownPct,trades:train.tradeCount,winRatePct:train.winRatePct},validation:{returnPct:validation.totalReturnPct,drawdownPct:validation.maxDrawdownPct,trades:validation.tradeCount,winRatePct:validation.winRatePct},
