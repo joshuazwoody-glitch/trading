@@ -85,8 +85,10 @@ export async function POST(request: Request) {
     const interval = String(body.interval || "15m");
     const days = Math.max(30, Math.min(365, Math.round(Number(body.days) || 365)));
     const startingCash = Math.max(100, Math.min(1_000_000, Number(body.startingCash) || 10_000));
-    const feeRate = Math.max(0, Math.min(0.01, Number(body.feeRate) || 0.001));
-    const slippageRate = Math.max(0, Math.min(0.01, Number(body.slippageRate) || 0.0005));
+    const feeInput = Number(body.feeRate);
+    const slippageInput = Number(body.slippageRate);
+    const feeRate = Number.isFinite(feeInput) ? Math.max(0, Math.min(0.01, feeInput)) : 0.001;
+    const slippageRate = Number.isFinite(slippageInput) ? Math.max(0, Math.min(0.01, slippageInput)) : 0.0005;
 
     if (!["XRPUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT"].includes(symbol)) {
       return NextResponse.json({ error: "Unsupported symbol." }, { status: 400 });
