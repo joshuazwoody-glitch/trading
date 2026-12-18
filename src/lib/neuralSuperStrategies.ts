@@ -95,7 +95,7 @@ export function trainNeuralSignals(candles:HistoricalCandle[],trainEnd:number,pr
   const threshold=profile==="trend"?.64:profile==="momentum"?.67:.65;
   const signals=Array(candles.length).fill(false);
   let gated=0,scoreSum=0;
-  for(let i=Math.max(50,trainEnd);i<candles.length;i++){
+  for(let i=50;i<candles.length;i++){
     const x=raw[i], trend=x[3]>.025, momentum=x[0]>.015&&x[1]>-.02;
     const breakout=x[6]>.0, volume=x[5]>.0, volatilityOk=Math.abs(x[8])<.98;
     const graphGate=profile==="trend"?(trend&&volatilityOk):
