@@ -32,10 +32,10 @@ Open http://localhost:3000.
 
 ## Historical strategy research lab
 
-Open `/backtest` from the dashboard to compare 100 parameterized rule-based strategies across ten families using public historical spot candles. The lab supports XRPUSDT, BTCUSDT, ETHUSDT and SOLUSDT at 5m, 15m and 1h intervals, with 90-, 180- or 365-day history windows.
+Open `/backtest` from the dashboard to compare 250 parameterized rule-based strategies across 25 signal families using public historical spot candles. The lab supports XRPUSDT, BTCUSDT, ETHUSDT and SOLUSDT at 5m, 15m and 1h intervals, with 90-, 180- or 365-day history windows. It also supports 1x, 2x, 3x and 5x isolated-margin paper scenarios, with estimated liquidation and an assumed funding rate.
 
-The backtest uses chronological train / validation / final holdout windows. The leaderboard is sorted by final holdout net return, while the inspector shows full-window results separately. It includes fees, slippage, next-candle-open entries, stop/target handling, drawdown, win rate, profit factor, trades per day, net 1% trades and days with at least 1% simulated account return.
+The backtest uses chronological train / validation / final holdout windows. The leaderboard is sorted by final holdout net return, while the inspector shows full-window results separately. It includes fees, slippage, funding assumptions, next-candle-open entries, stop/target handling, isolated-margin liquidation approximation, drawdown, win rate, profit factor, trades per day, net 1% trades and days with at least 1% simulated account return. The current tournament is long-only; short strategies are not yet implemented.
 
 The historical lab is separate from the original Arena tournament. The original tournament still uses 24-hour ticker statistics as simplified strategy proxies; do not interpret its results as intraday historical backtests.
 
-The historical lab is paper research only. It does not connect to wallets, accept exchange credentials, use leverage, or submit live orders. Public data can be incomplete or rate-limited. A backtest result is not a forecast or proof of future profitability.
+The historical lab is paper research only. It does not connect to wallets, accept exchange credentials, or submit live orders. Leveraged results are simplified isolated-margin estimates, not an exchange-grade liquidation engine. Public data can be incomplete or rate-limited. A backtest result is not a forecast or proof of future profitability.
