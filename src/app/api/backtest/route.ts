@@ -111,7 +111,7 @@ export async function POST(request: Request) {
       const train = runHistoricalBacktest(candles, strategy, { ...config, startIndex: warmup, endIndex: trainEnd });
       const validation = runHistoricalBacktest(candles, strategy, { ...config, startIndex: trainEnd + 1, endIndex: validationEnd });
       const test = runHistoricalBacktest(candles, strategy, { ...config, startIndex: testStart, endIndex: candles.length - 1 });
-      const full = runHistoricalBacktest(candles, strategy, { ...config, startIndex: warmup, endIndex: candles.length - 1 });
+      const full = runHistoricalBacktest(candles, strategy, { ...config, startIndex: 1, endIndex: candles.length - 1 });
       return {
         id: strategy.id,
         name: strategy.name,
