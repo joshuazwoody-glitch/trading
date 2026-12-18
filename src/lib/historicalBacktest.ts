@@ -36,6 +36,7 @@ export type BacktestConfig = {
   slippageRate: number;  // e.g. 0.0005 = 0.05% per side
   riskFraction: number;  // fraction of available cash, capped at 1
   leverage?: number;       // isolated-margin paper simulation, 1x-5x
+  fundingRate?: number;     // funding rate per 8 hours, e.g. 0.0001
   startIndex?: number;    // evaluation window; earlier candles remain indicator warm-up
   endIndex?: number;
 };
@@ -82,6 +83,8 @@ export const DEFAULT_BACKTEST_CONFIG: BacktestConfig = {
   feeRate: 0.001,
   slippageRate: 0.0005,
   riskFraction: 0.95,
+  leverage: 1,
+  fundingRate: 0.0001,
 };
 
 export function validateHistoricalCandles(rows: HistoricalCandle[]): HistoricalCandle[] {
@@ -318,7 +321,7 @@ export function generateStrategyCatalog(): HistoricalStrategy[] {
   const stops=[0.006,0.0075,0.009,0.01,0.012,0.014,0.016,0.018,0.02,0.022];
   const targets=[0.01,0.012,0.014,0.016,0.018,0.02,0.022,0.024,0.026,0.028];
   const maxBars=[6,9,12,15,18,24,30,36,48,60];
-  return families.flatMap((x,fi)=>x.thresholds.map((threshold,v)=>({
+  return families.slice(0,25).flatMap((x,fi)=>x.thresholds.map((threshold,v)=>({
     id:`${x.family}-${v+1}`,name:`${x.label} ${v+1}`,family:x.family,
     fast:Math.max(3,x.fast+(v-4)*(fi<2||fi===2||fi===6?2:0)),
     slow:Math.max(8,x.slow+(v-4)*(fi<2||fi===2||fi===6?4:fi===4||fi===7?2:0)),
@@ -339,8 +342,10 @@ export function runHistoricalBacktest(
   const risk = Math.min(1, Math.max(0, config.riskFraction));
   const startIndex = Math.max(1, Math.min(candles.length - 1, config.startIndex ?? 1));
   const endIndex = Math.max(startIndex, Math.min(candles.length - 1, config.endIndex ?? (candles.length - 1)));
-  let cash = startingCash, qty = 0, entry = 0, entryTime = 0, entryIndex = 0;
-  let positionCost = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
+  const leverage = Math.min(5, Math.max(1, config.leverage ?? 1));
+  const fundingRate = Math.max(0, config.fundingRate ?? 0.0001);
+  let cash = startingCash, qty = 0, entry = 0, entryTime = 0, entryIndex = 0, borrowed = 0;
+  let positionCost = 0, feesPaid = 0, fundingPaid = 0, liquidationCount = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
   let pendingEntry = false, pendingExit: BacktestTrade["reason"] | null = null;
   const trades: BacktestTrade[] = [];
   const curve: { time: number; equity: number }[] = [];
@@ -352,14 +357,16 @@ export function runHistoricalBacktest(
     const fill = rawPrice * (1 - slip);
     const gross = qty * fill;
     const fee = gross * feeRate;
-    feesPaid += fee;
-    cash += gross - fee;
-    const tradePnl = gross - fee - positionCost;
+    const funding = qty * entry * fundingRate * Math.max(0, candles[i].time - entryTime) / 28_800;
+    feesPaid += fee; fundingPaid += funding;
+    cash += gross - borrowed - fee - funding;
+    const tradePnl = gross - borrowed - fee - funding - positionCost;
+    if (reason === "liquidation") liquidationCount++;
     const net = tradePnl / Math.max(1e-12, positionCost);
     trades.push({ entryTime, exitTime: candles[i].time, entryPrice: entry,
       exitPrice: fill, netReturnPct: net * 100, pnl: tradePnl,
       barsHeld: i - entryIndex, reason });
-    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; positionCost = 0; pendingExit = null;
+    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; positionCost = 0; borrowed = 0; pendingExit = null;
   };
 
   for (let i = startIndex; i <= endIndex; i++) {
@@ -377,10 +384,10 @@ export function runHistoricalBacktest(
       const fill = c.open * (1 + slip);
       const spend = cash * risk;
       const fee = spend * feeRate;
-      const units = (spend - fee) / fill;
+      const units = (spend - fee) * leverage / fill;
       if (units > 0 && Number.isFinite(units)) {
         cash -= spend; qty = units; entry = fill; entryTime = c.time; entryIndex = i;
-        positionCost = spend; feesPaid += fee;
+        positionCost = spend; borrowed = Math.max(0, units * fill - spend); feesPaid += fee;
       }
       pendingEntry = false;
     }
@@ -389,14 +396,17 @@ export function runHistoricalBacktest(
       exposureBars++;
       const stop = entry * (1 - strategy.stopPct);
       const target = entry * (1 + strategy.targetPct);
-      // Conservative intrabar assumption: if both levels are touched, count the stop first.
-      if (c.low <= stop) closePosition(i, Math.min(c.open, stop), "stop");
+      const liquidationPrice = leverage > 1 ? entry * (1 - (1 / leverage - 0.005)) : 0;
+      // Conservative intrabar assumption: liquidation/stop is processed before targets.
+      if (leverage > 1 && c.low <= liquidationPrice) closePosition(i, Math.min(c.open, liquidationPrice), "liquidation");
+      else if (c.low <= stop) closePosition(i, Math.min(c.open, stop), "stop");
       else if (c.high >= target) closePosition(i, Math.max(c.open, target), "target");
       else if (pendingExit) closePosition(i, c.open, pendingExit);
       else if (i - entryIndex >= strategy.maxBars) closePosition(i, c.close, "time");
       else if (exitSignal(candles, f, strategy, i)) pendingExit = "signal";
     }
-    const equity = cash + qty * c.close;
+    const accruedFunding = qty > 0 ? qty * entry * fundingRate * Math.max(0, c.time - entryTime) / 28_800 : 0;
+    const equity = cash + qty * c.close - borrowed - accruedFunding;
     peakEquity = Math.max(peakEquity, equity);
     if (peakEquity > 0) maxDd = Math.max(maxDd, (peakEquity - equity) / peakEquity);
     curve.push({ time: c.time, equity });
@@ -435,6 +445,6 @@ export function runHistoricalBacktest(
     profitableDaysPct: dayPnls.length ? dayPnls.filter(x => x > 0).length / dayPnls.length * 100 : 0,
     exposurePct: (endIndex - startIndex + 1) > 0 ? exposureBars / (endIndex - startIndex + 1) * 100 : 0,
     maxConsecutiveLosses: maxStreak,
-    feesPaid, trades, equityCurve: curve,
+    feesPaid, fundingPaid, liquidationCount, leverage, trades, equityCurve: curve,
   };
 }
