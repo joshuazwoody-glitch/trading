@@ -15,7 +15,8 @@ export type StrategyFamily =
   | "williams-reversion" | "keltner-breakout" | "obv-trend" | "adx-trend"
   | "range-breakout" | "pivot-breakout" | "squeeze-breakout" | "dual-rsi-trend"
   | "ema-ribbon" | "volatility-expansion" | "zscore-reversion"
-  | "volume-momentum" | "hma-trend" | "rsi-divergence-proxy" | "atr-trailing-trend";
+  | "volume-momentum" | "hma-trend" | "rsi-divergence-proxy" | "atr-trailing-trend"
+  | "super-trend" | "super-momentum" | "super-hybrid";
 
 export type HistoricalStrategy = {
   id: string;
@@ -263,7 +264,38 @@ function entrySignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, 
     }
     case "rsi-divergence-proxy": return r < 45 && f.rsi[p] > f.rsi[p-1] && close < f.closes[p-1] && close > c[p-1].low;
     case "atr-trailing-trend": return fast>slow && close>slow+f.atr[p]*(s.threshold/10) && close>prior;
+    case "super-trend": return compositeVote(c,f,s,i,[["ema-cross",8,34,1],["macd-trend",12,26,1],["ichimoku",9,26,1],["adx-trend",14,40,18],["hma-trend",16,40,1],["supertrend",10,30,18],["atr-trailing-trend",14,40,12]],4);
+    case "super-momentum": return compositeVote(c,f,s,i,[["roc-momentum",8,30,5],["volume-breakout",20,20,1.5],["volume-momentum",20,40,1.4],["donchian-breakout",10,20,1],["atr-breakout",14,30,3],["squeeze-breakout",14,30,1]],3);
+    case "super-hybrid": return compositeHybridVote(c,f,s,i);
   }
+}
+
+
+function compositeVote(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i: number,
+  components: [StrategyFamily, number, number, number][], required: number): boolean {
+  let votes = 0;
+  for (const [family, fast, slow, threshold] of components) {
+    const candidate = { ...s, family, fast, slow, threshold };
+    if (entrySignal(c, f, candidate, i)) votes++;
+  }
+  return votes >= required;
+}
+
+function compositeHybridVote(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i: number): boolean {
+  const trend: [StrategyFamily, number, number, number][] = [
+    ["ema-cross",8,34,1],["macd-trend",12,26,1],["adx-trend",14,40,18],["supertrend",10,30,18]
+  ];
+  const momentum: [StrategyFamily, number, number, number][] = [
+    ["roc-momentum",8,30,5],["volume-momentum",20,40,1.4],["donchian-breakout",10,20,1]
+  ];
+  const reversal: [StrategyFamily, number, number, number][] = [
+    ["bollinger-reversion",14,30,18],["zscore-reversion",14,40,18],["rsi-divergence-proxy",14,40,1]
+  ];
+  const count = (items: [StrategyFamily, number, number, number][]) => items.reduce((n,[family,fast,slow,threshold]) =>
+    n + (entrySignal(c,f,{...s,family,fast,slow,threshold},i) ? 1 : 0),0);
+  const trendVotes=count(trend), momentumVotes=count(momentum), reversalVotes=count(reversal);
+  return trendVotes + momentumVotes + reversalVotes >= 4 &&
+    (trendVotes >= 2 || momentumVotes >= 2 || reversalVotes >= 2);
 }
 
 function exitSignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i: number): boolean {
@@ -327,6 +359,15 @@ export function generateStrategyCatalog(): HistoricalStrategy[] {
     slow:Math.max(8,x.slow+(v-4)*(fi<2||fi===2||fi===6?4:fi===4||fi===7?2:0)),
     threshold,stopPct:stops[v],targetPct:targets[v],maxBars:maxBars[v],description:x.description
   })));
+}
+
+
+export function generateSuperStrategyCatalog(): HistoricalStrategy[] {
+  return [
+    {id:"super-trend",name:"SUPER TREND",family:"super-trend",fast:10,slow:34,threshold:18,stopPct:0.012,targetPct:0.024,maxBars:36,description:"Seven-way trend confirmation combining EMA, MACD, Ichimoku, trend strength, HMA, Supertrend and ATR trend filters."},
+    {id:"super-momentum",name:"SUPER MOMENTUM",family:"super-momentum",fast:14,slow:30,threshold:1.5,stopPct:0.01,targetPct:0.022,maxBars:24,description:"Multi-signal momentum confirmation combining ROC, volume surges, Donchian breakouts, ATR expansion and volatility squeeze releases."},
+    {id:"super-hybrid",name:"SUPER HYBRID",family:"super-hybrid",fast:14,slow:34,threshold:18,stopPct:0.012,targetPct:0.026,maxBars:36,description:"Adaptive consensus across trend, momentum and mean-reversion signal groups; requires multiple independent confirmations."}
+  ];
 }
 
 export function runHistoricalBacktest(
