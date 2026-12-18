@@ -40,6 +40,7 @@ export type BacktestConfig = {
   fundingRate?: number;     // funding rate per 8 hours, e.g. 0.0001
   startIndex?: number;    // evaluation window; earlier candles remain indicator warm-up
   endIndex?: number;
+  entrySignals?: boolean[];
 };
 
 export type BacktestTrade = {
@@ -419,7 +420,7 @@ export function runHistoricalBacktest(
       lastDay = day;
     }
 
-    if (qty === 0 && !pendingEntry && entrySignal(candles, f, strategy, i)) pendingEntry = true;
+    if (qty === 0 && !pendingEntry && (config.entrySignals ? config.entrySignals[i] === true : entrySignal(candles, f, strategy, i))) pendingEntry = true;
 
     if (pendingEntry && qty === 0) {
       const fill = c.open * (1 + slip);
