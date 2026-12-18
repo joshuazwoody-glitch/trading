@@ -326,6 +326,9 @@ export function runHistoricalBacktest(
   }
 
   if (qty > 0) closePosition(endIndex, candles[endIndex].close, "time");
+  peakEquity = Math.max(peakEquity, cash);
+  if (peakEquity > 0) maxDd = Math.max(maxDd, (peakEquity - cash) / peakEquity);
+  if (curve.length) curve[curve.length - 1].equity = cash;
   daily.set(lastDay, (cash - dayStartEquity) / Math.max(1e-12, dayStartEquity) * 100);
   const endingEquity = cash;
   const netPnl = endingEquity - startingCash;
