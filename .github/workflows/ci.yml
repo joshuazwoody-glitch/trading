@@ -1,17 +1,42 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feature/historical-strategy-arena]
   pull_request:
     branches: [main]
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install
       - run: npm run typecheck
       - run: npm run build
+      - name: Run 90-day XRP neural strategy benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run start > /tmp/crypto-arena-next.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail-with-body --silent --show-error \
+            -X POST http://127.0.0.1:3000/api/backtest \
+            -H 'Content-Type: application/json' \
+            -d '{"symbol":"XRPUSD","interval":"15m","days":90,"startingCash":10000,"feeRate":0.001,"slippageRate":0.0005,"leverage":1}' \
+            -o leaderboard.json
+          node -e 'const r=require("./leaderboard.json"); if(r.error) throw Error(r.error); console.log(JSON.stringify({symbol:r.symbol,interval:r.interval,candles:r.candles,from:r.from,to:r.to,splits:r.splits,assumptions:r.assumptions,leaderboard:r.results.map((x,i)=>({rank:i+1,name:x.name,train:x.train,validation:x.validation,test:x.test,neural:x.neural}))},null,2))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xrp-neural-strategy-leaderboard
+          path: leaderboard.json
+          if-no-files-found: error
