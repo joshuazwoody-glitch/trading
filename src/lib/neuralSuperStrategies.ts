@@ -9,6 +9,7 @@ export type NeuralDiagnostics = {
   hiddenNodes: number;
   gatedSignals: number;
   averageScore: number;
+  graphNodes: string[];
 };
 
 type Vector = number[];
@@ -104,6 +105,7 @@ export function trainNeuralSignals(candles:HistoricalCandle[],trainEnd:number,pr
     scoreSum+=scores[i];
     if(graphGate&&scores[i]>=threshold){signals[i]=true;gated++;}
   }
-  const diagnostics:NeuralDiagnostics={profile,trainSamples:trainX.length,positiveLabelRate:mean(trainY),threshold,hiddenNodes:hidden,gatedSignals:gated,averageScore:mean(scores.slice(trainEnd))};
+  const graphNodes = profile==="trend" ? ["OHLCV feature nodes","Trend regime gate","12-node tanh hidden layer","Bullish probability output","Volatility safety gate","Entry decision"] : profile==="momentum" ? ["Momentum/ROC feature nodes","Volume expansion gate","Breakout confirmation gate","12-node tanh hidden layer","Bullish probability output","Volatility safety gate","Entry decision"] : ["Trend feature branch","Momentum feature branch","Mean-reversion feature branch","16-node tanh hidden layer","Bullish probability output","Regime consensus gate","Volatility safety gate","Entry decision"];
+  const diagnostics:NeuralDiagnostics={profile,trainSamples:trainX.length,positiveLabelRate:mean(trainY),threshold,hiddenNodes:hidden,gatedSignals:gated,averageScore:mean(scores.slice(trainEnd)),graphNodes};
   return {signals,diagnostics};
 }
