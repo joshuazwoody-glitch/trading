@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { DEFAULT_BACKTEST_CONFIG, generateSuperStrategyCatalog, runHistoricalBacktest, validateHistoricalCandles, type HistoricalCandle } from "@/lib/historicalBacktest";
+import { trainNeuralSignals, type NeuralProfile } from "@/lib/neuralSuperStrategies";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 const INTERVAL_SECONDS: Record<string, number> = { "5m": 300, "15m": 900, "1h": 3600 };
@@ -35,8 +36,11 @@ export async function POST(request:Request){ try {
  if(trainEnd<=warmup||testStart>=candles.length-10) throw new Error("Not enough candles for chronological train, validation, and test windows.");
  const config={...DEFAULT_BACKTEST_CONFIG,startingCash,feeRate,slippageRate,leverage,fundingRate};
  const results=generateSuperStrategyCatalog().map(strategy=>{
-  const train=runHistoricalBacktest(candles,strategy,{...config,startIndex:warmup,endIndex:trainEnd}); const validation=runHistoricalBacktest(candles,strategy,{...config,startIndex:trainEnd+1,endIndex:validationEnd}); const test=runHistoricalBacktest(candles,strategy,{...config,startIndex:testStart,endIndex:candles.length-1}); const full=runHistoricalBacktest(candles,strategy,{...config,startIndex:1,endIndex:candles.length-1});
-  return {id:strategy.id,name:strategy.name,family:strategy.family,description:strategy.description??"",market:symbol,leverage,params:{fast:strategy.fast,slow:strategy.slow,threshold:strategy.threshold,stopPct:strategy.stopPct,targetPct:strategy.targetPct,maxBars:strategy.maxBars},
+  const profile:NeuralProfile = strategy.id==="super-trend"?"trend":strategy.id==="super-momentum"?"momentum":"hybrid";
+  const neural=trainNeuralSignals(candles,trainEnd,profile);
+  const neuralConfig={...config,entrySignals:neural.signals};
+  const train=runHistoricalBacktest(candles,strategy,{...neuralConfig,startIndex:warmup,endIndex:trainEnd}); const validation=runHistoricalBacktest(candles,strategy,{...neuralConfig,startIndex:trainEnd+1,endIndex:validationEnd}); const test=runHistoricalBacktest(candles,strategy,{...neuralConfig,startIndex:testStart,endIndex:candles.length-1}); const full=runHistoricalBacktest(candles,strategy,{...neuralConfig,startIndex:1,endIndex:candles.length-1});
+  return {id:strategy.id,name:strategy.name,family:strategy.family,description:strategy.description??"",neural:neural.diagnostics,market:symbol,leverage,params:{fast:strategy.fast,slow:strategy.slow,threshold:strategy.threshold,stopPct:strategy.stopPct,targetPct:strategy.targetPct,maxBars:strategy.maxBars},
    train:{returnPct:train.totalReturnPct,drawdownPct:train.maxDrawdownPct,trades:train.tradeCount,winRatePct:train.winRatePct},validation:{returnPct:validation.totalReturnPct,drawdownPct:validation.maxDrawdownPct,trades:validation.tradeCount,winRatePct:validation.winRatePct},
    full:{returnPct:full.totalReturnPct,drawdownPct:full.maxDrawdownPct,winRatePct:full.winRatePct,trades:full.tradeCount,tradesPerDay:full.tradesPerDay,onePctNetTrades:full.targetOnePctTrades,onePctDays:full.targetOnePctDays,profitableDaysPct:full.profitableDaysPct,averageTradePct:full.averageTradePct,feesPaid:full.feesPaid,fundingPaid:full.fundingPaid,liquidationCount:full.liquidationCount},
    test:{returnPct:test.totalReturnPct,drawdownPct:test.maxDrawdownPct,winRatePct:test.winRatePct,profitFactor:Number.isFinite(test.profitFactor)?test.profitFactor:null,trades:test.tradeCount,tradesPerDay:test.tradesPerDay,onePctNetTrades:test.targetOnePctTrades,onePctDays:test.targetOnePctDays,profitableDaysPct:test.profitableDaysPct,averageTradePct:test.averageTradePct,feesPaid:test.feesPaid,fundingPaid:test.fundingPaid,liquidationCount:test.liquidationCount,maxConsecutiveLosses:test.maxConsecutiveLosses,exposurePct:test.exposurePct},consistency:train.totalReturnPct>0&&validation.totalReturnPct>0&&test.totalReturnPct>0};
