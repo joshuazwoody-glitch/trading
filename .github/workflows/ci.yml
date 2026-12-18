@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feature/historical-strategy-arena]
   pull_request:
     branches: [main]
 jobs:
