@@ -176,9 +176,13 @@ function entrySignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, 
   const volBase = sma(f.volumes, s.fast, p);
   const volOk = Number.isFinite(volBase) && volBase > 0 && f.volumes[p] >= volBase * s.threshold;
   switch (s.family) {
-    case "sma-cross": return fast > slow && fastPrev <= slowPrev;
+    case "sma-cross": {
+      const currentFast = sma(f.closes, s.fast, p), currentSlow = sma(f.closes, s.slow, p);
+      const previousFast = sma(f.closes, s.fast, p - 1), previousSlow = sma(f.closes, s.slow, p - 1);
+      return currentFast > currentSlow && previousFast <= previousSlow;
+    }
     case "ema-cross": return fast > slow && close > fast && fast > fastPrev;
-    case "rsi-reversion": return r < s.threshold && f.rsi[p - 1] >= s.threshold;
+    case "rsi-reversion": return r > s.threshold && f.rsi[p - 1] <= s.threshold;
     case "bollinger-reversion": {
       const mid = sma(f.closes, s.slow, p), sd = rollingStd(f.closes, s.slow, p);
       return Number.isFinite(sd) && close < mid - sd * (s.threshold / 10) && close > prior;
@@ -197,7 +201,7 @@ function entrySignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, 
 }
 
 function exitSignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i: number): boolean {
-  const p = i - 1;
+  const p = i;
   if (p < 1) return false;
   const fast = f.fastEma[p], slow = f.slowEma[p];
   switch (s.family) {
@@ -252,7 +256,7 @@ export function runHistoricalBacktest(
   const feeRate = Math.max(0, config.feeRate), slip = Math.max(0, config.slippageRate);
   const risk = Math.min(1, Math.max(0, config.riskFraction));
   let cash = startingCash, qty = 0, entry = 0, entryTime = 0, entryIndex = 0;
-  let entryFee = 0, positionCost = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
+  let positionCost = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
   let pendingEntry = false, pendingExit: BacktestTrade["reason"] | null = null;
   const trades: BacktestTrade[] = [];
   const curve: { time: number; equity: number }[] = [];
@@ -271,7 +275,7 @@ export function runHistoricalBacktest(
     trades.push({ entryTime, exitTime: candles[i].time, entryPrice: entry,
       exitPrice: fill, netReturnPct: net * 100, pnl: tradePnl,
       barsHeld: i - entryIndex, reason });
-    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; entryFee = 0; positionCost = 0; pendingExit = null;
+    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; positionCost = 0; pendingExit = null;
   };
 
   for (let i = 1; i < candles.length; i++) {
@@ -292,7 +296,7 @@ export function runHistoricalBacktest(
       const units = (spend - fee) / fill;
       if (units > 0 && Number.isFinite(units)) {
         cash -= spend; qty = units; entry = fill; entryTime = c.time; entryIndex = i;
-        entryFee = fee; positionCost = spend; feesPaid += fee;
+        positionCost = spend; feesPaid += fee;
       }
       pendingEntry = false;
     }
