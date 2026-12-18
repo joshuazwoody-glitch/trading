@@ -8,6 +8,8 @@ export type NeuralDiagnostics = {
   threshold: number;
   hiddenNodes: number;
   gatedSignals: number;
+  graphCandidates: number;
+  scoreCandidates: number;
   averageScore: number;
   graphNodes: string[];
 };
@@ -18,6 +20,7 @@ type Network = { w1:number[][]; b1:number[]; w2:number[]; b2:number };
 const clamp=(x:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,x));
 const mean=(xs:number[])=>xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:0;
 const std=(xs:number[])=>{const m=mean(xs);return Math.sqrt(mean(xs.map(x=>(x-m)**2)))||1;};
+const quantile=(xs:number[],q:number)=>{const sorted=[...xs].sort((a,b)=>a-b);return sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*q))]:0;};
 const sigmoid=(x:number)=>1/(1+Math.exp(-clamp(x,-30,30)));
 
 function features(c:HistoricalCandle[], i:number):Vector {
@@ -93,19 +96,23 @@ export function trainNeuralSignals(candles:HistoricalCandle[],trainEnd:number,pr
   if(trainX.length<100) throw new Error("Not enough clean training examples to fit the neural strategy.");
   const net=train(trainX,trainY,hidden);
   const scores=normalized.map(x=>forward(net,x).p);
-  const threshold=profile==="trend"?.64:profile==="momentum"?.67:.65;
+  // Calibrate the decision cutoff only on the training window. A fixed 0.64+
+  // probability cutoff suppressed every trade in the first real-market run.
+  const trainingScores=trainX.map(x=>forward(net,x).p);
+  const threshold=clamp(quantile(trainingScores,profile==="momentum"?.76:.72),.12,.48);
   const signals=Array(candles.length).fill(false);
-  let gated=0,scoreSum=0;
+  let gated=0,graphCandidates=0,scoreCandidates=0;
   for(let i=50;i<candles.length;i++){
     const x=raw[i], trend=x[3]>.025, momentum=x[0]>.015&&x[1]>-.02;
     const breakout=x[6]>.0, volume=x[5]>.0, volatilityOk=Math.abs(x[8])<.98;
     const graphGate=profile==="trend"?(trend&&volatilityOk):
       profile==="momentum"?(momentum&&(breakout||volume)&&volatilityOk):
       ((trend||momentum)&&(breakout||x[4]<-.1)&&volatilityOk);
-    scoreSum+=scores[i];
+    if(graphGate) graphCandidates++;
+    if(scores[i]>=threshold) scoreCandidates++;
     if(graphGate&&scores[i]>=threshold){signals[i]=true;gated++;}
   }
   const graphNodes = profile==="trend" ? ["OHLCV feature nodes","Trend regime gate","12-node tanh hidden layer","Bullish probability output","Volatility safety gate","Entry decision"] : profile==="momentum" ? ["Momentum/ROC feature nodes","Volume expansion gate","Breakout confirmation gate","12-node tanh hidden layer","Bullish probability output","Volatility safety gate","Entry decision"] : ["Trend feature branch","Momentum feature branch","Mean-reversion feature branch","16-node tanh hidden layer","Bullish probability output","Regime consensus gate","Volatility safety gate","Entry decision"];
-  const diagnostics:NeuralDiagnostics={profile,trainSamples:trainX.length,positiveLabelRate:mean(trainY),threshold,hiddenNodes:hidden,gatedSignals:gated,averageScore:mean(scores.slice(trainEnd)),graphNodes};
+  const diagnostics:NeuralDiagnostics={profile,trainSamples:trainX.length,positiveLabelRate:mean(trainY),threshold,hiddenNodes:hidden,gatedSignals:gated,graphCandidates,scoreCandidates,averageScore:mean(scores.slice(trainEnd)),graphNodes};
   return {signals,diagnostics};
 }
