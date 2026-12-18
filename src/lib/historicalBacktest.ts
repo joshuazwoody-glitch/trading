@@ -1,5 +1,3 @@
-import type { MarketAsset } from "./types";
-
 export type HistoricalCandle = {
   time: number; // Unix seconds
   open: number;
@@ -254,7 +252,7 @@ export function runHistoricalBacktest(
   const feeRate = Math.max(0, config.feeRate), slip = Math.max(0, config.slippageRate);
   const risk = Math.min(1, Math.max(0, config.riskFraction));
   let cash = startingCash, qty = 0, entry = 0, entryTime = 0, entryIndex = 0;
-  let entryFee = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
+  let entryFee = 0, positionCost = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
   let pendingEntry = false, pendingExit: BacktestTrade["reason"] | null = null;
   const trades: BacktestTrade[] = [];
   const curve: { time: number; equity: number }[] = [];
@@ -268,11 +266,12 @@ export function runHistoricalBacktest(
     const fee = gross * feeRate;
     feesPaid += fee;
     cash += gross - fee;
-    const net = cash / Math.max(1e-12, entry * qty + entryFee) - 1;
+    const tradePnl = gross - fee - positionCost;
+    const net = tradePnl / Math.max(1e-12, positionCost);
     trades.push({ entryTime, exitTime: candles[i].time, entryPrice: entry,
-      exitPrice: fill, netReturnPct: net * 100, pnl: cash - (entry * qty + entryFee),
+      exitPrice: fill, netReturnPct: net * 100, pnl: tradePnl,
       barsHeld: i - entryIndex, reason });
-    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; entryFee = 0;
+    qty = 0; entry = 0; entryTime = 0; entryIndex = 0; entryFee = 0; positionCost = 0; pendingExit = null;
   };
 
   for (let i = 1; i < candles.length; i++) {
@@ -284,6 +283,8 @@ export function runHistoricalBacktest(
       lastDay = day;
     }
 
+    if (qty === 0 && !pendingEntry && entrySignal(candles, f, strategy, i)) pendingEntry = true;
+
     if (pendingEntry && qty === 0) {
       const fill = c.open * (1 + slip);
       const spend = cash * risk;
@@ -291,7 +292,7 @@ export function runHistoricalBacktest(
       const units = (spend - fee) / fill;
       if (units > 0 && Number.isFinite(units)) {
         cash -= spend; qty = units; entry = fill; entryTime = c.time; entryIndex = i;
-        entryFee = fee; feesPaid += fee;
+        entryFee = fee; positionCost = spend; feesPaid += fee;
       }
       pendingEntry = false;
     }
@@ -306,10 +307,7 @@ export function runHistoricalBacktest(
       else if (pendingExit) closePosition(i, c.open, pendingExit);
       else if (i - entryIndex >= strategy.maxBars) closePosition(i, c.close, "time");
       else if (exitSignal(candles, f, strategy, i)) pendingExit = "signal";
-      if (qty > 0) pendingExit = null;
     }
-
-    if (qty === 0 && !pendingEntry && entrySignal(candles, f, strategy, i)) pendingEntry = true;
     const equity = cash + qty * c.close;
     peakEquity = Math.max(peakEquity, equity);
     if (peakEquity > 0) maxDd = Math.max(maxDd, (peakEquity - equity) / peakEquity);
