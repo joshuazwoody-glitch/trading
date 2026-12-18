@@ -29,6 +29,8 @@ export type BacktestConfig = {
   feeRate: number;       // e.g. 0.001 = 0.10% per side
   slippageRate: number;  // e.g. 0.0005 = 0.05% per side
   riskFraction: number;  // fraction of available cash, capped at 1
+  startIndex?: number;    // evaluation window; earlier candles remain indicator warm-up
+  endIndex?: number;
 };
 
 export type BacktestTrade = {
@@ -255,6 +257,8 @@ export function runHistoricalBacktest(
   const startingCash = Math.max(0, config.startingCash);
   const feeRate = Math.max(0, config.feeRate), slip = Math.max(0, config.slippageRate);
   const risk = Math.min(1, Math.max(0, config.riskFraction));
+  const startIndex = Math.max(1, Math.min(candles.length - 1, config.startIndex ?? 1));
+  const endIndex = Math.max(startIndex, Math.min(candles.length - 1, config.endIndex ?? (candles.length - 1)));
   let cash = startingCash, qty = 0, entry = 0, entryTime = 0, entryIndex = 0;
   let positionCost = 0, feesPaid = 0, peakEquity = startingCash, maxDd = 0, exposureBars = 0;
   let pendingEntry = false, pendingExit: BacktestTrade["reason"] | null = null;
@@ -262,7 +266,7 @@ export function runHistoricalBacktest(
   const curve: { time: number; equity: number }[] = [];
   const daily = new Map<number, number>();
   let dayStartEquity = startingCash;
-  let lastDay = Math.floor(candles[0].time / 86400);
+  let lastDay = Math.floor(candles[startIndex].time / 86400);
 
   const closePosition = (i: number, rawPrice: number, reason: BacktestTrade["reason"]) => {
     const fill = rawPrice * (1 - slip);
@@ -278,11 +282,11 @@ export function runHistoricalBacktest(
     qty = 0; entry = 0; entryTime = 0; entryIndex = 0; positionCost = 0; pendingExit = null;
   };
 
-  for (let i = 1; i < candles.length; i++) {
+  for (let i = startIndex; i <= endIndex; i++) {
     const c = candles[i];
     const day = Math.floor(c.time / 86400);
     if (day !== lastDay) {
-      daily.set(lastDay, cash + qty * candles[i - 1].close - dayStartEquity);
+      daily.set(lastDay, (cash + qty * candles[i - 1].close - dayStartEquity) / Math.max(1e-12, dayStartEquity) * 100);
       dayStartEquity = cash + qty * c.open;
       lastDay = day;
     }
@@ -318,7 +322,8 @@ export function runHistoricalBacktest(
     curve.push({ time: c.time, equity });
   }
 
-  if (qty > 0) closePosition(candles.length - 1, candles[candles.length - 1].close, "time");
+  if (qty > 0) closePosition(endIndex, candles[endIndex].close, "time");
+  daily.set(lastDay, (cash - dayStartEquity) / Math.max(1e-12, dayStartEquity) * 100);
   const endingEquity = cash;
   const netPnl = endingEquity - startingCash;
   const returns = trades.map(t => t.netReturnPct);
@@ -326,9 +331,9 @@ export function runHistoricalBacktest(
   const losses = trades.filter(t => t.pnl < 0);
   const grossWin = wins.reduce((sum, t) => sum + t.pnl, 0);
   const grossLoss = Math.abs(losses.reduce((sum, t) => sum + t.pnl, 0));
-  const totalDays = Math.max(1, (candles[candles.length - 1].time - candles[0].time) / 86400);
+  const totalDays = Math.max(1, (candles[endIndex].time - candles[startIndex].time) / 86400);
   const dayPnls = [...daily.values()];
-  const targetOnePctDays = dayPnls.filter(x => x / startingCash >= 0.01).length;
+  const targetOnePctDays = dayPnls.filter(x => x >= 1).length;
   let streak = 0, maxStreak = 0;
   for (const t of trades) { streak = t.pnl < 0 ? streak + 1 : 0; maxStreak = Math.max(maxStreak, streak); }
   return {
@@ -345,7 +350,7 @@ export function runHistoricalBacktest(
     targetOnePctDays,
     activeDays: dayPnls.length,
     profitableDaysPct: dayPnls.length ? dayPnls.filter(x => x > 0).length / dayPnls.length * 100 : 0,
-    exposurePct: candles.length ? exposureBars / candles.length * 100 : 0,
+    exposurePct: (endIndex - startIndex + 1) > 0 ? exposureBars / (endIndex - startIndex + 1) * 100 : 0,
     maxConsecutiveLosses: maxStreak,
     feesPaid, trades, equityCurve: curve,
   };
