@@ -10,7 +10,12 @@ export type HistoricalCandle = {
 export type StrategyFamily =
   | "sma-cross" | "ema-cross" | "rsi-reversion" | "bollinger-reversion"
   | "donchian-breakout" | "macd-trend" | "stochastic-reversion"
-  | "volume-breakout" | "atr-breakout" | "trend-pullback";
+  | "volume-breakout" | "atr-breakout" | "trend-pullback"
+  | "vwap-reclaim" | "supertrend" | "ichimoku" | "roc-momentum" | "cci-reversion"
+  | "williams-reversion" | "keltner-breakout" | "obv-trend" | "adx-trend"
+  | "range-breakout" | "pivot-breakout" | "squeeze-breakout" | "dual-rsi-trend"
+  | "ema-ribbon" | "volatility-expansion" | "zscore-reversion"
+  | "volume-momentum" | "hma-trend" | "rsi-divergence-proxy" | "atr-trailing-trend";
 
 export type HistoricalStrategy = {
   id: string;
@@ -22,6 +27,7 @@ export type HistoricalStrategy = {
   stopPct: number;
   targetPct: number;
   maxBars: number;
+  description?: string;
 };
 
 export type BacktestConfig = {
@@ -29,6 +35,7 @@ export type BacktestConfig = {
   feeRate: number;       // e.g. 0.001 = 0.10% per side
   slippageRate: number;  // e.g. 0.0005 = 0.05% per side
   riskFraction: number;  // fraction of available cash, capped at 1
+  leverage?: number;       // isolated-margin paper simulation, 1x-5x
   startIndex?: number;    // evaluation window; earlier candles remain indicator warm-up
   endIndex?: number;
 };
@@ -41,7 +48,7 @@ export type BacktestTrade = {
   netReturnPct: number;
   pnl: number;
   barsHeld: number;
-  reason: "signal" | "stop" | "target" | "time";
+  reason: "signal" | "stop" | "target" | "time" | "liquidation";
 };
 
 export type BacktestMetrics = {
@@ -63,6 +70,9 @@ export type BacktestMetrics = {
   exposurePct: number;
   maxConsecutiveLosses: number;
   feesPaid: number;
+  fundingPaid: number;
+  liquidationCount: number;
+  leverage: number;
   trades: BacktestTrade[];
   equityCurve: { time: number; equity: number }[];
 };
@@ -154,7 +164,7 @@ function lowest(values: number[], period: number, i: number): number {
 type Features = {
   closes: number[]; volumes: number[]; fastEma: number[]; slowEma: number[];
   macd: number[]; macdSignal: number[]; rsi: number[]; atr: number[];
-  highs: number[]; lows: number[];
+  highs: number[]; lows: number[]; obv: number[];
 };
 
 function buildFeatures(c: HistoricalCandle[], s: HistoricalStrategy): Features {
@@ -163,9 +173,11 @@ function buildFeatures(c: HistoricalCandle[], s: HistoricalStrategy): Features {
   const slowEma = ema(closes, Math.max(s.fast + 1, s.slow));
   const macd = closes.map((_, i) => fastEma[i] - slowEma[i]);
   const macdSignal = ema(macd.map(x => Number.isFinite(x) ? x : 0), 9);
+  const obv = Array(closes.length).fill(0);
+  for (let i = 1; i < closes.length; i++) obv[i] = obv[i - 1] + (closes[i] > closes[i - 1] ? volumes[i] : closes[i] < closes[i - 1] ? -volumes[i] : 0);
   return { closes, volumes, fastEma, slowEma, macd, macdSignal,
     rsi: rsi(closes, Math.max(2, s.fast)), atr: atr(c, Math.max(2, s.fast)),
-    highs: c.map(x => x.high), lows: c.map(x => x.low) };
+    highs: c.map(x => x.high), lows: c.map(x => x.low), obv };
 }
 
 function entrySignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i: number): boolean {
@@ -199,6 +211,55 @@ function entrySignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, 
     case "volume-breakout": return volOk && close > highest(f.highs, s.slow, p);
     case "atr-breakout": return Number.isFinite(f.atr[p]) && close > prior + f.atr[p] * (s.threshold / 10);
     case "trend-pullback": return fast > slow && close > slow && close < fast && close > prior && r > 40 && r < 65;
+    case "vwap-reclaim": {
+      const n = Math.min(s.slow, p + 1); let pv = 0, vv = 0;
+      for (let j = p - n + 1; j <= p; j++) { const typical = (c[j].high + c[j].low + c[j].close) / 3; pv += typical * c[j].volume; vv += c[j].volume; }
+      return vv > 0 && close > pv / vv && prior <= pv / vv;
+    }
+    case "supertrend": return close > slow + f.atr[p] * (s.threshold / 10) && prior <= slow + f.atr[p - 1] * (s.threshold / 10);
+    case "ichimoku": {
+      const tenkan = (highest(f.highs, 9, p) + lowest(f.lows, 9, p)) / 2;
+      const kijun = (highest(f.highs, 26, p) + lowest(f.lows, 26, p)) / 2;
+      return close > tenkan && tenkan > kijun && close > slow;
+    }
+    case "roc-momentum": return p >= s.fast && close / f.closes[p - s.fast] - 1 > s.threshold / 1000 && close > prior;
+    case "cci-reversion": {
+      const mean = sma(f.closes, s.fast, p); const dev = f.closes.slice(p-s.fast+1,p+1).reduce((a,x)=>a+Math.abs(x-mean),0)/s.fast;
+      const cci = dev ? (close-mean)/(0.015*dev) : 0; return cci < -s.threshold && close > prior;
+    }
+    case "williams-reversion": {
+      const hi = highest(f.highs,s.fast,p), lo = lowest(f.lows,s.fast,p);
+      const wr = hi > lo ? -100*(hi-close)/(hi-lo) : -50; return wr < -s.threshold && close > prior;
+    }
+    case "keltner-breakout": return close > slow + f.atr[p] * (s.threshold / 10);
+    case "obv-trend": return f.obv[p] > f.obv[p-1] && f.obv[p-1] > f.obv[p-2] && close > slow;
+    case "adx-trend": return Math.abs(f.fastEma[p]-f.slowEma[p]) / Math.max(f.atr[p],1e-9) > s.threshold/10 && fast > slow;
+    case "range-breakout": return close > highest(f.highs,s.slow,p) && (highest(f.highs,s.slow,p)-lowest(f.lows,s.slow,p))/close > s.threshold/100;
+    case "pivot-breakout": {
+      const prevHigh=c[p-1].high, prevLow=c[p-1].low, prevClose=c[p-1].close; const pivot=(prevHigh+prevLow+prevClose)/3;
+      return close > pivot + (prevHigh-prevLow)*(s.threshold/100);
+    }
+    case "squeeze-breakout": {
+      const mid=sma(f.closes,s.slow,p), sd=rollingStd(f.closes,s.slow,p);
+      const prevSd=rollingStd(f.closes,s.slow,p-1);
+      return Number.isFinite(sd)&&Number.isFinite(prevSd)&&sd>prevSd*1.15&&close>mid&&close>prior;
+    }
+    case "dual-rsi-trend": return r > 50+s.threshold && f.rsi[p-1] <= 50+s.threshold && fast > slow;
+    case "ema-ribbon": return fast > slow && f.fastEma[p-1] <= f.slowEma[p-1] && close > fast;
+    case "volatility-expansion": return f.atr[p] > f.atr[p-1]*(1+s.threshold/100) && close > prior && close > fast;
+    case "zscore-reversion": {
+      const mid=sma(f.closes,s.slow,p), sd=rollingStd(f.closes,s.slow,p);
+      return sd>0 && (close-mid)/sd < -s.threshold/10 && close>prior;
+    }
+    case "volume-momentum": return volOk && close > prior && fast > slow && close > highest(f.highs,s.fast,p);
+    case "hma-trend": {
+      const half=Math.max(2,Math.floor(s.fast/2)), root=Math.max(2,Math.floor(Math.sqrt(s.fast)));
+      const weighted=(period:number,idx:number)=>{let sum=0,w=0;for(let j=idx-period+1;j<=idx;j++){const weight=j-(idx-period);sum+=f.closes[j]*weight;w+=weight;}return w?sum/w:NaN;};
+      const raw=2*weighted(half,p)-weighted(s.fast,p), prevRaw=2*weighted(half,p-1)-weighted(s.fast,p-1);
+      return Number.isFinite(raw)&&Number.isFinite(prevRaw)&&raw>prevRaw&&close>raw;
+    }
+    case "rsi-divergence-proxy": return r < 45 && f.rsi[p] > f.rsi[p-1] && close < f.closes[p-1] && close > c[p-1].low;
+    case "atr-trailing-trend": return fast>slow && close>slow+f.atr[p]*(s.threshold/10) && close>prior;
   }
 }
 
@@ -210,6 +271,7 @@ function exitSignal(c: HistoricalCandle[], f: Features, s: HistoricalStrategy, i
     case "rsi-reversion": return f.rsi[p] > 55;
     case "bollinger-reversion": return f.closes[p] >= sma(f.closes, s.slow, p);
     case "stochastic-reversion": return f.rsi[p] > 60;
+    case "cci-reversion": case "williams-reversion": case "zscore-reversion": return fast < slow || f.rsi[p] > 60;
     default: return fast < slow;
   }
 }
@@ -221,31 +283,46 @@ function percentile(values: number[], q: number): number {
 }
 
 export function generateStrategyCatalog(): HistoricalStrategy[] {
-  const families: { family: StrategyFamily; label: string; fast: number; slow: number; thresholds: number[] }[] = [
-    { family: "sma-cross", label: "SMA Crossover", fast: 8, slow: 34, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
-    { family: "ema-cross", label: "EMA Trend", fast: 8, slow: 34, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
-    { family: "rsi-reversion", label: "RSI Reversion", fast: 14, slow: 40, thresholds: [22, 24, 26, 28, 30, 32, 34, 36, 38, 40] },
-    { family: "bollinger-reversion", label: "Bollinger Reversion", fast: 14, slow: 30, thresholds: [10, 12, 14, 16, 18, 20, 22, 24, 26, 28] },
-    { family: "donchian-breakout", label: "Donchian Breakout", fast: 10, slow: 20, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
-    { family: "macd-trend", label: "MACD Trend", fast: 12, slow: 26, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
-    { family: "stochastic-reversion", label: "Stochastic Reversion", fast: 14, slow: 40, thresholds: [10, 14, 18, 22, 26, 30, 34, 38, 42, 46] },
-    { family: "volume-breakout", label: "Volume Breakout", fast: 20, slow: 20, thresholds: [1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.1] },
-    { family: "atr-breakout", label: "ATR Expansion", fast: 14, slow: 30, thresholds: [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6] },
-    { family: "trend-pullback", label: "Trend Pullback", fast: 10, slow: 40, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+  const families: { family: StrategyFamily; label: string; fast: number; slow: number; thresholds: number[]; description: string }[] = [
+    {family:"sma-cross",label:"SMA Crossover",fast:8,slow:34,thresholds:[1,1,1,1,1,1,1,1,1,1],description:"Buys bullish simple moving-average crossovers."},
+    {family:"ema-cross",label:"EMA Trend",fast:8,slow:34,thresholds:[1,1,1,1,1,1,1,1,1,1],description:"Follows bullish exponential moving-average trends."},
+    {family:"rsi-reversion",label:"RSI Reversion",fast:14,slow:40,thresholds:[22,24,26,28,30,32,34,36,38,40],description:"Looks for RSI recovery from oversold levels."},
+    {family:"bollinger-reversion",label:"Bollinger Reversion",fast:14,slow:30,thresholds:[10,12,14,16,18,20,22,24,26,28],description:"Buys rebounds below the lower Bollinger band."},
+    {family:"donchian-breakout",label:"Donchian Breakout",fast:10,slow:20,thresholds:Array(10).fill(1),description:"Buys breakouts above prior range highs."},
+    {family:"macd-trend",label:"MACD Trend",fast:12,slow:26,thresholds:Array(10).fill(1),description:"Follows bullish MACD signal-line crosses."},
+    {family:"stochastic-reversion",label:"Stochastic Reversion",fast:14,slow:40,thresholds:[10,14,18,22,26,30,34,38,42,46],description:"Buys rebounds from low stochastic readings."},
+    {family:"volume-breakout",label:"Volume Breakout",fast:20,slow:20,thresholds:[1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2,2.1],description:"Requires elevated volume and a range breakout."},
+    {family:"atr-breakout",label:"ATR Expansion",fast:14,slow:30,thresholds:[1.5,2,2.5,3,3.5,4,4.5,5,5.5,6],description:"Enters on price expansion relative to ATR."},
+    {family:"trend-pullback",label:"Trend Pullback",fast:10,slow:40,thresholds:Array(10).fill(1),description:"Buys pullbacks inside established uptrends."},
+    {family:"vwap-reclaim",label:"VWAP Reclaim",fast:14,slow:30,thresholds:Array(10).fill(1),description:"Buys price reclaiming rolling volume-weighted average price."},
+    {family:"supertrend",label:"Supertrend Proxy",fast:10,slow:30,thresholds:[12,14,16,18,20,22,24,26,28,30],description:"Uses an ATR channel trend flip as a Supertrend-style proxy."},
+    {family:"ichimoku",label:"Ichimoku Cloud",fast:9,slow:26,thresholds:Array(10).fill(1),description:"Requires bullish conversion/base lines and price above trend."},
+    {family:"roc-momentum",label:"Rate of Change",fast:8,slow:30,thresholds:[2,3,4,5,6,7,8,9,10,12],description:"Buys positive price rate-of-change acceleration."},
+    {family:"cci-reversion",label:"CCI Reversion",fast:20,slow:40,thresholds:[70,80,90,100,110,120,130,140,150,160],description:"Looks for recovery after deeply negative CCI readings."},
+    {family:"williams-reversion",label:"Williams %R",fast:14,slow:40,thresholds:[70,75,80,82,84,86,88,90,92,95],description:"Buys rebounds from Williams %R oversold territory."},
+    {family:"keltner-breakout",label:"Keltner Breakout",fast:14,slow:30,thresholds:[10,12,14,16,18,20,22,24,26,28],description:"Buys closes above an ATR-based Keltner upper channel."},
+    {family:"obv-trend",label:"OBV Trend",fast:14,slow:40,thresholds:Array(10).fill(1),description:"Combines rising on-balance volume with price trend."},
+    {family:"adx-trend",label:"Trend Strength",fast:14,slow:40,thresholds:[10,12,14,16,18,20,22,24,26,28],description:"Uses normalized moving-average separation as a trend-strength proxy, not a formal ADX."},
+    {family:"range-breakout",label:"Range Expansion",fast:10,slow:30,thresholds:[2,3,4,5,6,7,8,9,10,12],description:"Requires a close above a prior range with sufficient range width."},
+    {family:"pivot-breakout",label:"Pivot Breakout",fast:10,slow:30,thresholds:[5,7,9,11,13,15,17,19,21,23],description:"Buys moves above a prior-session-style pivot resistance proxy."},
+    {family:"squeeze-breakout",label:"Volatility Squeeze",fast:14,slow:30,thresholds:Array(10).fill(1),description:"Looks for volatility expansion after compression."},
+    {family:"dual-rsi-trend",label:"Dual RSI Trend",fast:7,slow:34,thresholds:[2,3,4,5,6,7,8,9,10,12],description:"Combines RSI momentum confirmation with a bullish trend filter."},
+    {family:"ema-ribbon",label:"EMA Ribbon Flip",fast:5,slow:34,thresholds:Array(10).fill(1),description:"Enters on a fast/slow EMA ribbon bullish transition."},
+    {family:"volatility-expansion",label:"Volatility Expansion",fast:14,slow:34,thresholds:[5,7,9,11,13,15,17,19,21,23],description:"Requires ATR expansion and bullish price confirmation."},
+    {family:"zscore-reversion",label:"Z-Score Reversion",fast:14,slow:40,thresholds:[10,12,14,16,18,20,22,24,26,28],description:"Buys a rebound from statistically stretched prices."},
+    {family:"volume-momentum",label:"Volume Momentum",fast:20,slow:40,thresholds:[1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2],description:"Requires a volume surge, bullish trend and range break."},
+    {family:"hma-trend",label:"Hull MA Trend",fast:16,slow:40,thresholds:Array(10).fill(1),description:"Uses a weighted Hull-style moving-average slope."},
+    {family:"rsi-divergence-proxy",label:"RSI Reversal Proxy",fast:14,slow:40,thresholds:Array(10).fill(1),description:"Tests a simplified price/RSI reversal condition, not confirmed divergence."},
+    {family:"atr-trailing-trend",label:"ATR Trend Filter",fast:14,slow:40,thresholds:[5,7,9,11,13,15,17,19,21,23],description:"Requires an uptrend and ATR-buffered price strength."}
   ];
-  const stops = [0.006, 0.0075, 0.009, 0.01, 0.012, 0.014, 0.016, 0.018, 0.02, 0.022];
-  const targets = [0.01, 0.012, 0.014, 0.016, 0.018, 0.02, 0.022, 0.024, 0.026, 0.028];
-  const maxBars = [6, 9, 12, 15, 18, 24, 30, 36, 48, 60];
-  return families.flatMap((x, familyIndex) => x.thresholds.map((threshold, variant) => ({
-    id: `${x.family}-${variant + 1}`,
-    name: `${x.label} ${variant + 1}`,
-    family: x.family,
-    fast: Math.max(3, x.fast + (variant - 4) * (familyIndex < 2 || familyIndex === 2 || familyIndex === 6 ? 2 : 0)),
-    slow: Math.max(8, x.slow + (variant - 4) * (familyIndex < 2 || familyIndex === 2 || familyIndex === 6 ? 4 : familyIndex === 4 || familyIndex === 7 ? 2 : 0)),
-    threshold,
-    stopPct: stops[variant],
-    targetPct: targets[variant],
-    maxBars: maxBars[variant],
+  const stops=[0.006,0.0075,0.009,0.01,0.012,0.014,0.016,0.018,0.02,0.022];
+  const targets=[0.01,0.012,0.014,0.016,0.018,0.02,0.022,0.024,0.026,0.028];
+  const maxBars=[6,9,12,15,18,24,30,36,48,60];
+  return families.flatMap((x,fi)=>x.thresholds.map((threshold,v)=>({
+    id:`${x.family}-${v+1}`,name:`${x.label} ${v+1}`,family:x.family,
+    fast:Math.max(3,x.fast+(v-4)*(fi<2||fi===2||fi===6?2:0)),
+    slow:Math.max(8,x.slow+(v-4)*(fi<2||fi===2||fi===6?4:fi===4||fi===7?2:0)),
+    threshold,stopPct:stops[v],targetPct:targets[v],maxBars:maxBars[v],description:x.description
   })));
 }
 
