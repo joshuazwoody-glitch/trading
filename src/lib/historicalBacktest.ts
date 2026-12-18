@@ -222,27 +222,30 @@ function percentile(values: number[], q: number): number {
 
 export function generateStrategyCatalog(): HistoricalStrategy[] {
   const families: { family: StrategyFamily; label: string; fast: number; slow: number; thresholds: number[] }[] = [
-    { family: "sma-cross", label: "SMA Crossover", fast: 8, slow: 34, thresholds: [1, 1.1, 1.2, 1.3, 1.4] },
-    { family: "ema-cross", label: "EMA Trend", fast: 8, slow: 34, thresholds: [1, 1.1, 1.2, 1.3, 1.4] },
-    { family: "rsi-reversion", label: "RSI Reversion", fast: 14, slow: 40, thresholds: [22, 25, 28, 30, 33] },
-    { family: "bollinger-reversion", label: "Bollinger Reversion", fast: 14, slow: 30, thresholds: [12, 15, 18, 20, 22] },
-    { family: "donchian-breakout", label: "Donchian Breakout", fast: 10, slow: 20, thresholds: [1, 1.1, 1.2, 1.3, 1.4] },
-    { family: "macd-trend", label: "MACD Trend", fast: 12, slow: 26, thresholds: [1, 1.1, 1.2, 1.3, 1.4] },
-    { family: "stochastic-reversion", label: "Stochastic Reversion", fast: 14, slow: 40, thresholds: [15, 20, 25, 30, 35] },
-    { family: "volume-breakout", label: "Volume Breakout", fast: 20, slow: 20, thresholds: [1.2, 1.4, 1.6, 1.8, 2] },
-    { family: "atr-breakout", label: "ATR Expansion", fast: 14, slow: 30, thresholds: [2, 3, 4, 5, 6] },
-    { family: "trend-pullback", label: "Trend Pullback", fast: 10, slow: 40, thresholds: [1, 1.1, 1.2, 1.3, 1.4] },
+    { family: "sma-cross", label: "SMA Crossover", fast: 8, slow: 34, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+    { family: "ema-cross", label: "EMA Trend", fast: 8, slow: 34, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+    { family: "rsi-reversion", label: "RSI Reversion", fast: 14, slow: 40, thresholds: [22, 24, 26, 28, 30, 32, 34, 36, 38, 40] },
+    { family: "bollinger-reversion", label: "Bollinger Reversion", fast: 14, slow: 30, thresholds: [10, 12, 14, 16, 18, 20, 22, 24, 26, 28] },
+    { family: "donchian-breakout", label: "Donchian Breakout", fast: 10, slow: 20, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+    { family: "macd-trend", label: "MACD Trend", fast: 12, slow: 26, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+    { family: "stochastic-reversion", label: "Stochastic Reversion", fast: 14, slow: 40, thresholds: [10, 14, 18, 22, 26, 30, 34, 38, 42, 46] },
+    { family: "volume-breakout", label: "Volume Breakout", fast: 20, slow: 20, thresholds: [1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.1] },
+    { family: "atr-breakout", label: "ATR Expansion", fast: 14, slow: 30, thresholds: [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6] },
+    { family: "trend-pullback", label: "Trend Pullback", fast: 10, slow: 40, thresholds: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
   ];
+  const stops = [0.006, 0.0075, 0.009, 0.01, 0.012, 0.014, 0.016, 0.018, 0.02, 0.022];
+  const targets = [0.01, 0.012, 0.014, 0.016, 0.018, 0.02, 0.022, 0.024, 0.026, 0.028];
+  const maxBars = [6, 9, 12, 15, 18, 24, 30, 36, 48, 60];
   return families.flatMap((x, familyIndex) => x.thresholds.map((threshold, variant) => ({
     id: `${x.family}-${variant + 1}`,
     name: `${x.label} ${variant + 1}`,
     family: x.family,
-    fast: x.fast + (variant - 2) * (familyIndex < 2 ? 2 : 0),
-    slow: x.slow + (variant - 2) * (familyIndex < 2 ? 4 : 0),
+    fast: Math.max(3, x.fast + (variant - 4) * (familyIndex < 2 || familyIndex === 2 || familyIndex === 6 ? 2 : 0)),
+    slow: Math.max(8, x.slow + (variant - 4) * (familyIndex < 2 || familyIndex === 2 || familyIndex === 6 ? 4 : familyIndex === 4 || familyIndex === 7 ? 2 : 0)),
     threshold,
-    stopPct: [0.008, 0.01, 0.012, 0.015, 0.02][variant],
-    targetPct: [0.01, 0.012, 0.015, 0.018, 0.02][variant],
-    maxBars: [12, 18, 24, 36, 48][variant],
+    stopPct: stops[variant],
+    targetPct: targets[variant],
+    maxBars: maxBars[variant],
   })));
 }
 
